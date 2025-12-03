@@ -23,6 +23,7 @@ from src.utils import (
     create_soil_health_report,
     CROP_RECOMMENDATIONS
 )
+from src.authentication import UserAuthentication
 
 # Page configuration
 st.set_page_config(
@@ -71,6 +72,101 @@ st.markdown("""
 """, unsafe_allow_html=True)
 
 
+# Initialize authentication
+auth = UserAuthentication(os.path.join(os.path.dirname(__file__), '..', 'data', 'users.json'))
+
+
+def init_session_state():
+    """Initialize session state variables."""
+    if 'authenticated' not in st.session_state:
+        st.session_state.authenticated = False
+    if 'user_data' not in st.session_state:
+        st.session_state.user_data = None
+    if 'auth_page' not in st.session_state:
+        st.session_state.auth_page = 'login'
+
+
+def login_page():
+    """Display login page."""
+    st.markdown('<h1 class="main-header">🌱 Soil Health Analyzer</h1>', unsafe_allow_html=True)
+    st.markdown('<p class="sub-header">Please log in to continue</p>', unsafe_allow_html=True)
+
+    col1, col2, col3 = st.columns([1, 2, 1])
+
+    with col2:
+        st.markdown("### 🔐 Login")
+
+        with st.form("login_form"):
+            username = st.text_input("Username", placeholder="Enter your username")
+            password = st.text_input("Password", type="password", placeholder="Enter your password")
+            submit = st.form_submit_button("Login", type="primary", use_container_width=True)
+
+            if submit:
+                if username and password:
+                    success, message, user_data = auth.authenticate_user(username, password)
+
+                    if success:
+                        st.session_state.authenticated = True
+                        st.session_state.user_data = user_data
+                        st.success(message)
+                        st.rerun()
+                    else:
+                        st.error(message)
+                else:
+                    st.warning("Please fill in all fields")
+
+        st.markdown("---")
+        col_a, col_b = st.columns(2)
+        with col_a:
+            if st.button("Don't have an account? Sign up", use_container_width=True):
+                st.session_state.auth_page = 'signup'
+                st.rerun()
+        with col_b:
+            if st.button("Forgot Password?", use_container_width=True):
+                st.info("Please contact support to reset your password")
+
+
+def signup_page():
+    """Display signup page."""
+    st.markdown('<h1 class="main-header">🌱 Soil Health Analyzer</h1>', unsafe_allow_html=True)
+    st.markdown('<p class="sub-header">Create your account</p>', unsafe_allow_html=True)
+
+    col1, col2, col3 = st.columns([1, 2, 1])
+
+    with col2:
+        st.markdown("### 📝 Sign Up")
+
+        with st.form("signup_form"):
+            full_name = st.text_input("Full Name", placeholder="Enter your full name (optional)")
+            email = st.text_input("Email", placeholder="Enter your email address")
+            username = st.text_input("Username", placeholder="Choose a username (min 3 characters)")
+            password = st.text_input("Password", type="password", placeholder="Choose a password (min 6 characters)")
+            confirm_password = st.text_input("Confirm Password", type="password", placeholder="Re-enter your password")
+
+            submit = st.form_submit_button("Create Account", type="primary", use_container_width=True)
+
+            if submit:
+                if not username or not email or not password:
+                    st.warning("Please fill in all required fields")
+                elif password != confirm_password:
+                    st.error("Passwords do not match")
+                else:
+                    success, message = auth.register_user(username, email, password, full_name)
+
+                    if success:
+                        st.success(message)
+                        st.info("Redirecting to login page...")
+                        st.session_state.auth_page = 'login'
+                        st.rerun()
+                    else:
+                        st.error(message)
+
+        st.markdown("---")
+        if st.button("Already have an account? Login", use_container_width=True):
+            st.session_state.auth_page = 'login'
+            st.rerun()
+
+
 def load_model_and_preprocessors():
     """Load saved model and preprocessors."""
     models_dir = os.path.join(os.path.dirname(__file__), '..', 'models')
@@ -98,6 +194,19 @@ def load_model_and_preprocessors():
 
 
 def main():
+    # Initialize session state
+    init_session_state()
+
+    # Check authentication
+    if not st.session_state.authenticated:
+        # Show login or signup page
+        if st.session_state.auth_page == 'login':
+            login_page()
+        else:
+            signup_page()
+        return
+
+    # User is authenticated - show main app
     # Header
     st.markdown('<h1 class="main-header">🌱 Soil Health Analyzer</h1>', unsafe_allow_html=True)
     st.markdown(
@@ -107,9 +216,26 @@ def main():
 
     # Sidebar
     st.sidebar.title("Navigation")
+
+    # User info in sidebar
+    if st.session_state.user_data:
+        user = st.session_state.user_data
+        st.sidebar.markdown("---")
+        st.sidebar.markdown(f"**👤 Welcome, {user.get('username', 'User')}!**")
+        if user.get('full_name'):
+            st.sidebar.markdown(f"*{user['full_name']}*")
+        st.sidebar.markdown(f"📧 {user.get('email', 'N/A')}")
+
+        if st.sidebar.button("🚪 Logout", use_container_width=True):
+            st.session_state.authenticated = False
+            st.session_state.user_data = None
+            st.rerun()
+
+        st.sidebar.markdown("---")
+
     page = st.sidebar.radio(
         "Select a page:",
-        ["🔬 Soil Analysis", "📊 Data Exploration", "🤖 Model Training", "ℹ️ About"]
+        ["🔬 Soil Analysis", "📊 Data Exploration", "🤖 Model Training", "👤 Profile", "ℹ️ About"]
     )
 
     if page == "🔬 Soil Analysis":
@@ -118,6 +244,8 @@ def main():
         data_exploration_page()
     elif page == "🤖 Model Training":
         model_training_page()
+    elif page == "👤 Profile":
+        profile_page()
     else:
         about_page()
 
@@ -455,6 +583,104 @@ def model_training_page():
                 st.success("Model saved successfully! You can now use it for predictions.")
     else:
         st.info("Upload a CSV file with your training data to train models")
+
+
+def profile_page():
+    """User profile page."""
+    st.header("👤 User Profile")
+
+    if not st.session_state.user_data:
+        st.error("User data not found. Please log in again.")
+        return
+
+    user = st.session_state.user_data
+
+    # Display current profile
+    col1, col2 = st.columns(2)
+
+    with col1:
+        st.subheader("Profile Information")
+        st.markdown(f"""
+        <div class="metric-card">
+        <strong>Username:</strong> {user['username']}<br>
+        <strong>Email:</strong> {user['email']}<br>
+        <strong>Full Name:</strong> {user.get('full_name', 'Not set')}<br>
+        <strong>Member Since:</strong> {user['created_at'][:10]}<br>
+        <strong>Last Login:</strong> {user.get('last_login', 'N/A')[:19] if user.get('last_login') else 'N/A'}
+        </div>
+        """, unsafe_allow_html=True)
+
+    with col2:
+        st.subheader("Update Profile")
+
+        with st.form("update_profile_form"):
+            new_full_name = st.text_input(
+                "Full Name",
+                value=user.get('full_name', ''),
+                placeholder="Enter your full name"
+            )
+            new_email = st.text_input(
+                "Email",
+                value=user.get('email', ''),
+                placeholder="Enter your email address"
+            )
+
+            if st.form_submit_button("Update Profile", type="primary"):
+                success, message = auth.update_profile(
+                    user['username'],
+                    full_name=new_full_name,
+                    email=new_email
+                )
+
+                if success:
+                    st.success(message)
+                    # Update session data
+                    user_profile = auth.get_user_profile(user['username'])
+                    if user_profile:
+                        st.session_state.user_data = user_profile
+                    st.rerun()
+                else:
+                    st.error(message)
+
+    # Change password section
+    st.markdown("---")
+    st.subheader("🔐 Change Password")
+
+    col1, col2, col3 = st.columns([1, 2, 1])
+    with col2:
+        with st.form("change_password_form"):
+            old_password = st.text_input(
+                "Current Password",
+                type="password",
+                placeholder="Enter your current password"
+            )
+            new_password = st.text_input(
+                "New Password",
+                type="password",
+                placeholder="Enter new password (min 6 characters)"
+            )
+            confirm_new_password = st.text_input(
+                "Confirm New Password",
+                type="password",
+                placeholder="Re-enter new password"
+            )
+
+            if st.form_submit_button("Change Password", type="primary"):
+                if not old_password or not new_password:
+                    st.warning("Please fill in all fields")
+                elif new_password != confirm_new_password:
+                    st.error("New passwords do not match")
+                else:
+                    success, message = auth.change_password(
+                        user['username'],
+                        old_password,
+                        new_password
+                    )
+
+                    if success:
+                        st.success(message)
+                    else:
+                        st.error(message)
 
 
 def about_page():
